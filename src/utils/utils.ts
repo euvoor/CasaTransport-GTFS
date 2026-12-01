@@ -1,4 +1,4 @@
-import { eachWeekendOfYear } from "date-fns";
+import { dateFromGtfsDate, getAllSundays, toGtfsDate } from "./serviceDates.ts";
 import {
     CACHE_DIRECTORY,
     CALENDARIFIC_API_KEY,
@@ -7,27 +7,10 @@ import {
 import { ICalendarificResponse, HolidaysSundaysCache } from "@local-types/calendarific.ts";
 import { GtfsDate, TransformKeysUncapitalize } from "@local-types/types.ts";
 
-export const dateToCasaTramwayDate = (date: Date): string => {
-    return date.toISOString().split('T')[0];
-}
-
-export const toGtfsDate = (isoDate: string): GtfsDate => {
-    return isoDate.replaceAll('-', '') as GtfsDate;
-}
-
-export const dateToGtfsDate = (date: Date): GtfsDate => {
-    return toGtfsDate(dateToCasaTramwayDate(date)) as GtfsDate;
-}
-
-export const fromGtfsDate = (gtfsDate: GtfsDate): string => {
-    return gtfsDate.replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3");
-}
-
-export const dateFromGtfsDate = (gtfsDate: GtfsDate): Date => {
-    return new Date(
-        `${gtfsDate.replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3")}T00:00:00`
-    );
-}
+export {
+    dateFromGtfsDate, dateToCasaTramwayDate, dateToGtfsDate,
+    fromGtfsDate, getAllSundays, toGtfsDate
+} from "./serviceDates.ts";
 
 export const minutesToTime = (minutes: number, withSeconds: boolean = false): string => {
     const hours = Math.floor(minutes / 60);
@@ -127,12 +110,6 @@ export const getMoroccanHolidays = async (year: number): Promise<GtfsDate[]> => 
         .map(holiday => toGtfsDate(holiday.date.iso));
 }
 
-export const getAllSundays = (year: number): GtfsDate[] => {
-    return eachWeekendOfYear(new Date(year, 0, 1))
-        .filter(date => date.getDay() === 0)
-        .map(date => toGtfsDate(date.toISOString().slice(0, 10)));
-}
-
 export const getClosestWeekday = (date: Date = new Date(), exceptions: readonly GtfsDate[] = []): Date => {
     const exceptionsDates = exceptions.map(date => dateFromGtfsDate(date));
     date.setHours(0, 0, 0, 0);
@@ -174,38 +151,26 @@ export const getClosestSunday = (date: Date = new Date()): Date => {
 export const getHolidaysSundaysCache = async (): Promise<HolidaysSundaysCache> => {
     const currentYear = new Date().getFullYear();
     const filepath = `${CACHE_DIRECTORY}/holidays_sundays.json`;
-    const allHolidays: HolidaysSundaysCache = {
-        holidays: [],
-        sundays: []
-    };
-
+    let cached: HolidaysSundaysCache | undefined;
     try {
-        const content = await Deno.readTextFile(filepath);
-        Object.assign(allHolidays, JSON.parse(content) as HolidaysSundaysCache);
-
-        if (allHolidays.holidays[0].slice(0, 4) !== currentYear.toString()) {
-            await Deno.remove(filepath);
-            Object.assign(allHolidays, await getHolidaysSundaysCache());
-        }
+        cached = JSON.parse(await Deno.readTextFile(filepath));
     } catch (error: unknown) {
         if (!(error instanceof Deno.errors.NotFound)) {
             throw new Error(`Failed to read holidays cache: ${(<Error>error).message}`);
         }
-
-        const holidays = await getMoroccanHolidays(currentYear);
-        const sundays = getAllSundays(currentYear);
-
-        const holidaySet = new Set(holidays);
-        const filteredSundays = sundays.filter(sunday => !holidaySet.has(sunday)).sort();
-        Object.assign(allHolidays, {
-            holidays: holidays.sort(),
-            sundays: filteredSundays.sort()
-        });
-
-        await Deno.writeTextFile(filepath, JSON.stringify(allHolidays, null, 4));
     }
 
-    return allHolidays;
+    const holidays = cached?.holidays[0]?.startsWith(String(currentYear))
+        ? cached.holidays
+        : (await getMoroccanHolidays(currentYear)).sort();
+    const holidaySet = new Set(holidays);
+    const sundays = getAllSundays(currentYear).filter(day => !holidaySet.has(day));
+    const result = { holidays, sundays };
+
+    if (JSON.stringify(cached) !== JSON.stringify(result)) {
+        await Deno.writeTextFile(filepath, JSON.stringify(result, null, 4));
+    }
+    return result;
 }
 
 export const getRoutePlannerSessionCookie = async (): Promise<{ cookie: string, expiresAt: string }> => {
